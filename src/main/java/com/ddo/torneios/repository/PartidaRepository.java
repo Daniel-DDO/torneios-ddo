@@ -1084,4 +1084,74 @@ ORDER BY p.dataHora DESC NULLS LAST
         WHERE p.id IN :ids
     """)
     List<PartidaDetalheProjecaoDTO> buscarDetalhesPartidas(@Param("ids") Collection<String> ids);
+
+    /** Adversários do jogador quando ele joga como mandante (agregado no banco). */
+    @Query("""
+        SELECT new com.ddo.torneios.dto.OponenteProjecaoDTO(
+            vj.id, vj.nome, vj.imagem,
+            COUNT(p),
+            SUM(CASE WHEN p.golsMandante > p.golsVisitante THEN 1 ELSE 0 END),
+            SUM(CASE WHEN p.golsMandante = p.golsVisitante THEN 1 ELSE 0 END),
+            SUM(CASE WHEN p.golsMandante < p.golsVisitante THEN 1 ELSE 0 END),
+            SUM(p.golsMandante), SUM(p.golsVisitante)
+        )
+        FROM Partida p
+        JOIN p.mandante m JOIN m.jogador mj
+        JOIN p.visitante v JOIN v.jogador vj
+        WHERE mj.id = :jogadorId
+          AND p.golsMandante IS NOT NULL AND p.golsVisitante IS NOT NULL
+          AND p.anulada = false
+        GROUP BY vj.id, vj.nome, vj.imagem
+    """)
+    List<OponenteProjecaoDTO> buscarOponentesComoMandante(@Param("jogadorId") String jogadorId);
+
+    /** Adversários do jogador quando ele joga como visitante (agregado no banco). */
+    @Query("""
+        SELECT new com.ddo.torneios.dto.OponenteProjecaoDTO(
+            mj.id, mj.nome, mj.imagem,
+            COUNT(p),
+            SUM(CASE WHEN p.golsVisitante > p.golsMandante THEN 1 ELSE 0 END),
+            SUM(CASE WHEN p.golsVisitante = p.golsMandante THEN 1 ELSE 0 END),
+            SUM(CASE WHEN p.golsVisitante < p.golsMandante THEN 1 ELSE 0 END),
+            SUM(p.golsVisitante), SUM(p.golsMandante)
+        )
+        FROM Partida p
+        JOIN p.mandante m JOIN m.jogador mj
+        JOIN p.visitante v JOIN v.jogador vj
+        WHERE vj.id = :jogadorId
+          AND p.golsMandante IS NOT NULL AND p.golsVisitante IS NOT NULL
+          AND p.anulada = false
+        GROUP BY mj.id, mj.nome, mj.imagem
+    """)
+    List<OponenteProjecaoDTO> buscarOponentesComoVisitante(@Param("jogadorId") String jogadorId);
+
+    @Query("""
+    SELECT new com.ddo.torneios.dto.FaseDesempenhoProjecaoDTO(
+        f.tipoTorneio,
+        COUNT(p),
+        SUM(CASE WHEN (mj.id = :jogadorId AND p.golsMandante > p.golsVisitante)
+                   OR (vj.id = :jogadorId AND p.golsVisitante > p.golsMandante) THEN 1 ELSE 0 END),
+        SUM(CASE WHEN p.golsMandante = p.golsVisitante THEN 1 ELSE 0 END),
+        SUM(CASE WHEN (mj.id = :jogadorId AND p.golsMandante < p.golsVisitante)
+                   OR (vj.id = :jogadorId AND p.golsVisitante < p.golsMandante) THEN 1 ELSE 0 END),
+        SUM(CASE WHEN mj.id = :jogadorId THEN p.golsMandante ELSE p.golsVisitante END),
+        SUM(CASE WHEN mj.id = :jogadorId THEN p.golsVisitante ELSE p.golsMandante END),
+        SUM(CASE WHEN p.penaltis.golsMandante IS NOT NULL
+                  AND p.penaltis.golsVisitante IS NOT NULL THEN 1 ELSE 0 END),
+        SUM(CASE WHEN p.penaltis.golsMandante IS NOT NULL
+                  AND p.penaltis.golsVisitante IS NOT NULL
+                  AND ((mj.id = :jogadorId AND p.penaltis.golsMandante > p.penaltis.golsVisitante)
+                    OR (vj.id = :jogadorId AND p.penaltis.golsVisitante > p.penaltis.golsMandante))
+             THEN 1 ELSE 0 END)
+    )
+    FROM Partida p
+    JOIN p.fase f
+    LEFT JOIN p.mandante m LEFT JOIN m.jogador mj
+    LEFT JOIN p.visitante v LEFT JOIN v.jogador vj
+    WHERE (mj.id = :jogadorId OR vj.id = :jogadorId)
+      AND p.golsMandante IS NOT NULL AND p.golsVisitante IS NOT NULL
+      AND p.anulada = false
+    GROUP BY f.tipoTorneio
+""")
+    List<FaseDesempenhoProjecaoDTO> buscarDesempenhoPorTipoFase(@Param("jogadorId") String jogadorId);
 }

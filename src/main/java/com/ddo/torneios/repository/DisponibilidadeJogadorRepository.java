@@ -2,6 +2,7 @@ package com.ddo.torneios.repository;
 
 import com.ddo.torneios.dto.DisponibilidadeAtualProjecaoDTO;
 import com.ddo.torneios.dto.DisponibilidadeHistoricoDTO;
+import com.ddo.torneios.dto.DisponibilidadeProjecaoDTO;
 import com.ddo.torneios.model.DisponibilidadeJogador;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -70,4 +71,17 @@ public interface DisponibilidadeJogadorRepository extends JpaRepository<Disponib
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("DELETE FROM DisponibilidadeJogador d WHERE d.jogadorId IN :jogadorIds")
     int excluirPorJogadores(@Param("jogadorIds") Collection<String> jogadorIds);
+
+    @Query("""
+    SELECT new com.ddo.torneios.dto.DisponibilidadeAtualProjecaoDTO(d.jogadorId, d.mascara, d.criadoEm)
+    FROM DisponibilidadeJogador d
+    WHERE d.jogadorId IN :ids
+      AND d.id = (
+          SELECT d2.id FROM DisponibilidadeJogador d2
+          WHERE d2.jogadorId = d.jogadorId
+          ORDER BY d2.criadoEm DESC, d2.id DESC
+          LIMIT 1
+      )
+""")
+    List<DisponibilidadeAtualProjecaoDTO> buscarAtuaisPorJogadores(@Param("ids") Collection<String> ids);
 }

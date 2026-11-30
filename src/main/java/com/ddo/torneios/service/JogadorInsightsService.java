@@ -184,4 +184,32 @@ public class JogadorInsightsService {
     private int n(Long valor) {
         return valor == null ? 0 : valor.intValue();
     }
+
+    /** Todos os clubes usados pelo jogador, já com aproveitamento calculado. */
+    public List<ClubeDesempenhoDTO> desempenhoPorClube(String jogadorId) {
+        return partidaRepository.buscarDesempenhoPorClube(jogadorId).stream()
+                .map(this::paraClubeDesempenho)
+                .toList();
+    }
+
+    /** Top-3 mais usados e top-3 melhor rendimento (mínimo de jogos) a partir da lista completa. */
+    public ClubesJogadorDTO resumirClubes(List<ClubeDesempenhoDTO> todos) {
+        List<ClubeDesempenhoDTO> maisUsados = todos.stream()
+                .sorted(Comparator.comparingInt(ClubeDesempenhoDTO::jogos).reversed()
+                        .thenComparing(Comparator.comparingDouble(ClubeDesempenhoDTO::aproveitamento).reversed())
+                        .thenComparing(ClubeDesempenhoDTO::nome, Comparator.nullsLast(String::compareToIgnoreCase)))
+                .limit(TOP)
+                .toList();
+
+        List<ClubeDesempenhoDTO> melhores = todos.stream()
+                .filter(c -> c.jogos() >= MINIMO_JOGOS_RENDIMENTO)
+                .sorted(Comparator.comparingDouble(ClubeDesempenhoDTO::aproveitamento).reversed()
+                        .thenComparing(Comparator.comparingInt(ClubeDesempenhoDTO::jogos).reversed())
+                        .thenComparing(Comparator.comparingInt(ClubeDesempenhoDTO::saldoGols).reversed())
+                        .thenComparing(ClubeDesempenhoDTO::nome, Comparator.nullsLast(String::compareToIgnoreCase)))
+                .limit(TOP)
+                .toList();
+
+        return new ClubesJogadorDTO(todos.size(), MINIMO_JOGOS_RENDIMENTO, maisUsados, melhores);
+    }
 }

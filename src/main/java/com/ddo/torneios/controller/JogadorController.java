@@ -5,10 +5,7 @@ import com.ddo.torneios.model.Cargo;
 import com.ddo.torneios.model.Jogador;
 import com.ddo.torneios.model.StatusJogador;
 import com.ddo.torneios.request.*;
-import com.ddo.torneios.service.JogadorInsightsService;
-import com.ddo.torneios.service.JogadorService;
-import com.ddo.torneios.service.PlanilhaJogadorService;
-import com.ddo.torneios.service.RadarService;
+import com.ddo.torneios.service.*;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -48,6 +45,16 @@ public class JogadorController {
 
     @Autowired
     private JogadorInsightsService insightsService;
+
+    @Autowired
+    private ComparacaoExtrasService comparacaoExtrasService;
+
+    @GetMapping("/comparar/extras")
+    public ResponseEntity<ComparacaoExtrasDTO> compararExtras(
+            @RequestParam String id1,
+            @RequestParam String id2) {
+        return ResponseEntity.ok(comparacaoExtrasService.obterExtras(id1, id2));
+    }
 
     @GetMapping("/{id}/insights")
     public ResponseEntity<InsightsJogadorDTO> insights(@PathVariable String id) {
