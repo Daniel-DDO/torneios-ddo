@@ -228,4 +228,19 @@ public class FaseTorneioController {
             return ResponseEntity.internalServerError().body("Erro ao importar eliminados: " + e.getMessage());
         }
     }
+
+    @PostMapping("/{faseId}/definir-potes-e-gerar")
+    public ResponseEntity<String> definirPotesEGerar(
+            @PathVariable String faseId,
+            @RequestBody DefinirPotesRequestDTO request) {
+        try {
+            transicaoService.definirPotesEGerar(faseId, request.poteA(), request.poteB());
+            return ResponseEntity.ok("Potes definidos e mata-mata gerado com sucesso!");
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        } catch (Exception e) {
+            e.printStackTrace();
+            return ResponseEntity.internalServerError().body("Erro ao definir potes e gerar mata-mata: " + e.getMessage());
+        }
+    }
 }

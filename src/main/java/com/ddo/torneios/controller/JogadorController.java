@@ -5,6 +5,7 @@ import com.ddo.torneios.model.Cargo;
 import com.ddo.torneios.model.Jogador;
 import com.ddo.torneios.model.StatusJogador;
 import com.ddo.torneios.request.*;
+import com.ddo.torneios.service.JogadorInsightsService;
 import com.ddo.torneios.service.JogadorService;
 import com.ddo.torneios.service.PlanilhaJogadorService;
 import com.ddo.torneios.service.RadarService;
@@ -44,6 +45,14 @@ public class JogadorController {
 
     @Autowired
     private RadarService radarService;
+
+    @Autowired
+    private JogadorInsightsService insightsService;
+
+    @GetMapping("/{id}/insights")
+    public ResponseEntity<InsightsJogadorDTO> insights(@PathVariable String id) {
+        return ResponseEntity.ok(insightsService.obterInsights(id));
+    }
 
     @PostMapping("/cadastrar")
     public ResponseEntity<?> cadastrarJogador(@RequestBody JogadorRequest jogador) {

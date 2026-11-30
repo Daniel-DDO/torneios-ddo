@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -1020,4 +1021,67 @@ ORDER BY p.dataHora DESC NULLS LAST
             @Param("tipos") List<TipoPartida> tipos,
             @Param("jogadorId") String jogadorId,
             Pageable pageable);
+
+    /** Resultados do jogador, na ótica dele, em ordem cronológica. Só partidas com placar e não anuladas. */
+    @Query("""
+        SELECT new com.ddo.torneios.dto.ResultadoPartidaProjecaoDTO(
+            p.id,
+            CASE WHEN m.jogador.id = :jogadorId THEN p.golsMandante ELSE p.golsVisitante END,
+            CASE WHEN m.jogador.id = :jogadorId THEN p.golsVisitante ELSE p.golsMandante END
+        )
+        FROM Partida p
+        LEFT JOIN p.mandante m
+        LEFT JOIN p.visitante v
+        WHERE (m.jogador.id = :jogadorId OR v.jogador.id = :jogadorId)
+          AND p.golsMandante IS NOT NULL
+          AND p.golsVisitante IS NOT NULL
+          AND p.anulada = false
+        ORDER BY p.dataHora ASC NULLS LAST, p.id ASC
+    """)
+    List<ResultadoPartidaProjecaoDTO> buscarResultadosCronologicos(@Param("jogadorId") String jogadorId);
+
+    /** Uma linha por clube usado pelo jogador, já agregada no banco. */
+    @Query("""
+        SELECT new com.ddo.torneios.dto.ClubeDesempenhoProjecaoDTO(
+            c.id, c.nome, c.imagem,
+            COUNT(p),
+            SUM(CASE WHEN (p.mandante.id = jc.id AND p.golsMandante > p.golsVisitante)
+                       OR (p.visitante.id = jc.id AND p.golsVisitante > p.golsMandante) THEN 1 ELSE 0 END),
+            SUM(CASE WHEN p.golsMandante = p.golsVisitante THEN 1 ELSE 0 END),
+            SUM(CASE WHEN (p.mandante.id = jc.id AND p.golsMandante < p.golsVisitante)
+                       OR (p.visitante.id = jc.id AND p.golsVisitante < p.golsMandante) THEN 1 ELSE 0 END),
+            SUM(CASE WHEN p.mandante.id = jc.id THEN p.golsMandante ELSE p.golsVisitante END),
+            SUM(CASE WHEN p.mandante.id = jc.id THEN p.golsVisitante ELSE p.golsMandante END)
+        )
+        FROM Partida p
+        JOIN JogadorClube jc ON (jc.id = p.mandante.id OR jc.id = p.visitante.id)
+        JOIN jc.clube c
+        WHERE jc.jogador.id = :jogadorId
+          AND p.golsMandante IS NOT NULL
+          AND p.golsVisitante IS NOT NULL
+          AND p.anulada = false
+        GROUP BY c.id, c.nome, c.imagem
+    """)
+    List<ClubeDesempenhoProjecaoDTO> buscarDesempenhoPorClube(@Param("jogadorId") String jogadorId);
+
+    /** Detalhes (nomes, clubes, placar, torneio) apenas das partidas-recorde (no máximo 3). */
+    @Query("""
+        SELECT new com.ddo.torneios.dto.PartidaDetalheProjecaoDTO(
+            p.id, p.dataHora, t.nome,
+            mj.id,
+            mj.nome, mc.nome, mc.imagem, p.golsMandante,
+            vj.nome, vc.nome, vc.imagem, p.golsVisitante
+        )
+        FROM Partida p
+        LEFT JOIN p.fase f
+        LEFT JOIN f.torneio t
+        LEFT JOIN p.mandante m
+        LEFT JOIN m.jogador mj
+        LEFT JOIN m.clube mc
+        LEFT JOIN p.visitante v
+        LEFT JOIN v.jogador vj
+        LEFT JOIN v.clube vc
+        WHERE p.id IN :ids
+    """)
+    List<PartidaDetalheProjecaoDTO> buscarDetalhesPartidas(@Param("ids") Collection<String> ids);
 }

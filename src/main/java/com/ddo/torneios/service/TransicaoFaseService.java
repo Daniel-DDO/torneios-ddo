@@ -15,7 +15,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
@@ -42,18 +46,10 @@ public class TransicaoFaseService {
             throw new IllegalStateException("A fase " + faseNova.getNome() + " não possui algoritmo configurado.");
         }
 
-        boolean ehFaseInicial = (faseNova.getOrdem() == 1) || Boolean.TRUE.equals(faseNova.getFaseInicialMataMata() != null); // Pequena correção de null check
-
-        if (ehFaseInicial && faseNova.getOrdem() == 1) { // Reforço de lógica para garantir
-            gerarMataMataSemOrigem(faseNova);
-        } else if (Boolean.TRUE.equals(faseNova.getFaseInicialMataMata() != null) && faseNova.getOrdem() == 1) {
+        if (faseNova.getOrdem() == 1) {
             gerarMataMataSemOrigem(faseNova);
         } else {
-            if(faseNova.getOrdem() == 1) {
-                gerarMataMataSemOrigem(faseNova);
-            } else {
-                transicionarDaFaseAnterior(faseNova);
-            }
+            transicionarDaFaseAnterior(faseNova);
         }
     }
 
@@ -82,6 +78,17 @@ public class TransicaoFaseService {
     }
 
     private void transicionarDaFaseAnterior(FaseTorneio faseNova) {
+        List<ParticipacaoFase> novasParticipacoes = criarParticipacoesDaFaseAnterior(faseNova);
+
+        if (faseNova.getAlgoritmoMataMata() != AlgoritmoGeracaoMataMata.POTES_MANUAIS) {
+            gerarPartidasInterno(faseNova, novasParticipacoes, faseNova.getAlgoritmoMataMata());
+        }
+    }
+
+    /**
+     * Busca os classificados da fase anterior, cria e persiste as participações na fase nova.
+     */
+    private List<ParticipacaoFase> criarParticipacoesDaFaseAnterior(FaseTorneio faseNova) {
         int ordemAnterior = faseNova.getOrdem() - 1;
         FaseTorneio faseAnterior = faseRepository
                 .findByTorneioIdAndOrdem(faseNova.getTorneio().getId(), ordemAnterior)
@@ -105,10 +112,7 @@ public class TransicaoFaseService {
 
         List<ParticipacaoFase> novasParticipacoes = criarParticipacoesParaNovaFase(classificadosLiga, faseNova, faseNova.getAlgoritmoMataMata());
         participacaoRepository.saveAll(novasParticipacoes);
-
-        if (faseNova.getAlgoritmoMataMata() != AlgoritmoGeracaoMataMata.POTES_MANUAIS) {
-            gerarPartidasInterno(faseNova, novasParticipacoes, faseNova.getAlgoritmoMataMata());
-        }
+        return novasParticipacoes;
     }
 
     @Transactional
@@ -127,6 +131,81 @@ public class TransicaoFaseService {
         }
 
         gerarPartidasInterno(fase, participantesAtuais, AlgoritmoGeracaoMataMata.POTES_MANUAIS);
+    }
+
+    /**
+     * Fluxo completo do POTES_MANUAIS a partir do popup de sorteio:
+     * garante as participações da fase, grava o pote de cada time e gera as partidas.
+     *
+     * @param idsPoteA IDs de JogadorClube do Pote A
+     * @param idsPoteB IDs de JogadorClube do Pote B
+     */
+    @Transactional
+    public void definirPotesEGerar(String faseId, List<String> idsPoteA, List<String> idsPoteB) {
+        if (idsPoteA == null || idsPoteB == null || idsPoteA.isEmpty() || idsPoteB.isEmpty()) {
+            throw new IllegalArgumentException("Os dois potes precisam ter participantes.");
+        }
+
+        FaseTorneio fase = faseRepository.findById(faseId)
+                .orElseThrow(() -> new IllegalArgumentException("Fase não encontrada."));
+
+        if (fase.getAlgoritmoMataMata() != AlgoritmoGeracaoMataMata.POTES_MANUAIS) {
+            throw new IllegalArgumentException("Esta ação é exclusiva para fases configuradas como POTES_MANUAIS.");
+        }
+
+        if (idsPoteA.size() != idsPoteB.size()) {
+            throw new IllegalArgumentException(String.format(
+                    "Os potes estão desbalanceados! Pote A: %d, Pote B: %d. Eles devem ter o mesmo tamanho.",
+                    idsPoteA.size(), idsPoteB.size()));
+        }
+
+        Set<String> todosIds = new HashSet<>(idsPoteA);
+        todosIds.addAll(idsPoteB);
+
+        if (todosIds.size() != idsPoteA.size() + idsPoteB.size()) {
+            throw new IllegalArgumentException("Há participantes repetidos entre os potes.");
+        }
+
+        int qtdEsperada = determinarQuantidadeClassificados(fase);
+        if (todosIds.size() != qtdEsperada) {
+            throw new IllegalArgumentException(String.format(
+                    "Quantidade incorreta de times para %s (%s). Esperado: %d, Informado: %d",
+                    fase.getAlgoritmoMataMata(),
+                    fase.getFaseInicialMataMata(),
+                    qtdEsperada,
+                    todosIds.size()));
+        }
+
+        if (partidaRepository.countByFaseId(fase.getId()) > 0) {
+            throw new IllegalStateException("Já existem partidas geradas para esta fase. Exclua as partidas antes de gerar novamente.");
+        }
+
+        List<ParticipacaoFase> participacoes = participacaoRepository.findByFase(fase);
+
+        if (participacoes.isEmpty()) {
+            if (fase.getOrdem() == 1) {
+                throw new IllegalArgumentException("A fase é inicial/independente, mas não há times cadastrados nela. Adicione os times manualmente antes de gerar o mata-mata.");
+            }
+            participacoes = criarParticipacoesDaFaseAnterior(fase);
+        }
+
+        Map<String, ParticipacaoFase> porJogadorClube = participacoes.stream()
+                .collect(Collectors.toMap(p -> p.getJogadorClube().getId(), Function.identity(), (a, b) -> a));
+
+        if (!porJogadorClube.keySet().equals(todosIds)) {
+            throw new IllegalArgumentException("Os participantes informados nos potes não correspondem aos participantes desta fase.");
+        }
+
+        for (String id : idsPoteA) {
+            porJogadorClube.get(id).setGrupo("Pote A");
+        }
+        for (String id : idsPoteB) {
+            porJogadorClube.get(id).setGrupo("Pote B");
+        }
+
+        participacaoRepository.saveAll(participacoes);
+
+        gerarPartidasInterno(fase, participacoes, AlgoritmoGeracaoMataMata.POTES_MANUAIS);
     }
 
     private void gerarPartidasInterno(FaseTorneio fase, List<ParticipacaoFase> participantes, AlgoritmoGeracaoMataMata algoritmo) {
