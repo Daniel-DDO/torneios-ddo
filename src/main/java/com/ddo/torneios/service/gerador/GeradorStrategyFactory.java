@@ -37,11 +37,14 @@ public class GeradorStrategyFactory {
     private GeradorMataMataClasStrategy mataMataClasStrategy;
 
     public GeradorPartidasStrategy<?> getStrategy(FaseTorneio fase) {
+        // O front já trabalha com tipoTorneio = GRUPOS
+        if (fase.getTipoTorneio() == TipoTorneio.GRUPOS) {
+            return gruposStrategy;
+        }
         if (fase.getTipoTorneio() == TipoTorneio.PONTOS_CORRIDOS) {
             return getLigaStrategy(fase.getAlgoritmoLiga());
-        } else {
-            return getMataMataStrategy(fase.getAlgoritmoMataMata());
         }
+        return getMataMataStrategy(fase.getAlgoritmoMataMata());
     }
 
     private GeradorPartidasStrategy<?> getLigaStrategy(AlgoritmoGeracaoLiga algoritmo) {

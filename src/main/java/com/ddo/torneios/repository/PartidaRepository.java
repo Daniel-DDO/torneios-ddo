@@ -1154,4 +1154,28 @@ ORDER BY p.dataHora DESC NULLS LAST
     GROUP BY f.tipoTorneio
 """)
     List<FaseDesempenhoProjecaoDTO> buscarDesempenhoPorTipoFase(@Param("jogadorId") String jogadorId);
+
+    public interface PartidaGrupoProjection {
+        String getId();
+        String getGrupo();
+        Integer getRodada();
+        String getMandanteId();
+        String getVisitanteId();
+        Integer getGolsMandante();
+        Integer getGolsVisitante();
+        Boolean getRealizada();
+        Boolean getWo();
+        Boolean getAnulada();
+    }
+
+    @Query("SELECT p.id AS id, pf.grupo AS grupo, r.numero AS rodada, " +
+            "p.mandante.id AS mandanteId, p.visitante.id AS visitanteId, " +
+            "p.golsMandante AS golsMandante, p.golsVisitante AS golsVisitante, " +
+            "p.realizada AS realizada, p.wo AS wo, p.anulada AS anulada " +
+            "FROM Partida p " +
+            "JOIN p.rodada r " +
+            "JOIN ParticipacaoFase pf ON pf.fase = p.fase AND pf.jogadorClube = p.mandante " +
+            "WHERE p.fase.id = :faseId AND p.tipoPartida = com.ddo.torneios.model.TipoPartida.FASE_DE_GRUPOS " +
+            "ORDER BY pf.grupo, r.numero")
+    List<PartidaGrupoProjection> buscarPartidasDeGrupos(@Param("faseId") String faseId);
 }

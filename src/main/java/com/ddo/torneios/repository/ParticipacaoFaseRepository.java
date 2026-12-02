@@ -189,4 +189,14 @@ WHERE p.fase.id = :faseId
 GROUP BY e.id, e.nome
 """)
     List<EquipeContagemDTO> contagemPorEquipe(@Param("faseId") String faseId);
+
+    public interface ParticipacaoGrupoProjection {
+        String getId();
+        String getJogadorClubeId();
+        String getGrupo();
+    }
+
+    @Query("SELECT p.id AS id, p.jogadorClube.id AS jogadorClubeId, p.grupo AS grupo " +
+            "FROM ParticipacaoFase p WHERE p.fase.id = :faseId")
+    List<ParticipacaoGrupoProjection> buscarGruposPorFase(@Param("faseId") String faseId);
 }
