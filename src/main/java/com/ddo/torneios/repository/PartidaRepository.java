@@ -1180,4 +1180,6 @@ ORDER BY p.dataHora DESC NULLS LAST
     List<PartidaGrupoProjection> buscarPartidasDeGrupos(@Param("faseId") String faseId);
 
     boolean existsByFaseIdAndRealizadaFalseAndAnuladaFalse(String faseId);
+
+    long countByFaseIdAndRealizadaFalseAndAnuladaFalse(String faseId);
 }

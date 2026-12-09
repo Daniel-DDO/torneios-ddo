@@ -25,8 +25,16 @@ public class FinalizarLigaEquipeService {
             throw new EntityNotFoundException("Fase não encontrada.");
         if (!partidaRepo.existsByFaseId(faseId))
             throw new IllegalStateException("A fase não tem partidas geradas.");
-        if (partidaRepo.existsByFaseIdAndRealizadaFalseAndAnuladaFalse(faseId))
-            throw new IllegalStateException("Ainda há partidas pendentes nesta fase.");
+
+        // Pode finalizar se TODAS as partidas estiverem realizadas OU anuladas.
+        // Pendente = nem realizada, nem anulada.
+        long pendentes = partidaRepo.countByFaseIdAndRealizadaFalseAndAnuladaFalse(faseId);
+        if (pendentes > 0) {
+            throw new IllegalStateException(
+                    pendentes == 1
+                            ? "Ainda há 1 partida pendente nesta fase (nem realizada, nem anulada)."
+                            : "Ainda há " + pendentes + " partidas pendentes nesta fase (nem realizadas, nem anuladas).");
+        }
 
         List<ClassificacaoEquipeDTO> tabela =
                 classificacaoEquipeService.classificar(faseRepo.getReferenceById(faseId));
