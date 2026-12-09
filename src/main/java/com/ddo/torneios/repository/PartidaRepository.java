@@ -1178,4 +1178,6 @@ ORDER BY p.dataHora DESC NULLS LAST
             "WHERE p.fase.id = :faseId AND p.tipoPartida = com.ddo.torneios.model.TipoPartida.FASE_DE_GRUPOS " +
             "ORDER BY pf.grupo, r.numero")
     List<PartidaGrupoProjection> buscarPartidasDeGrupos(@Param("faseId") String faseId);
+
+    boolean existsByFaseIdAndRealizadaFalseAndAnuladaFalse(String faseId);
 }

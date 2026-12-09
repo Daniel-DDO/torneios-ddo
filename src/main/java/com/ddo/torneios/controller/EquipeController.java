@@ -29,6 +29,7 @@ public class EquipeController {
     private final EquipeService equipeService;
     private final EquipeConsultaService consulta;
     private final ImgBBService imgBBService;
+    private final FinalizarLigaEquipeService finalizarLiga;
 
     @PostMapping
     @PreAuthorize("hasAnyAuthority('PROPRIETARIO', 'DIRETOR')")
@@ -121,5 +122,12 @@ public class EquipeController {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(Map.of("message", "Falha ao enviar a imagem. Tente novamente."));
         }
+    }
+
+    @PostMapping("/fase/{faseId}/finalizar")
+    @PreAuthorize("hasAnyAuthority('PROPRIETARIO', 'DIRETOR')")
+    public ResponseEntity<FinalizarLigaResultadoDTO> finalizar(@PathVariable String faseId,
+                                                               @RequestBody @Valid FinalizarLigaEquipeRequest request) {
+        return ResponseEntity.ok(finalizarLiga.finalizar(faseId, request.tituloId(), request.nomeEdicao()));
     }
 }
