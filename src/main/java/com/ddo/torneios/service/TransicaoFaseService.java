@@ -12,6 +12,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -22,6 +23,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 public class TransicaoFaseService {
 
@@ -243,6 +245,15 @@ public class TransicaoFaseService {
             pNova.setGolsContra(0);
             pNova.setSaldoGols(0);
             pNova.setPartidasJogadas(0);
+
+            if (pAntiga.getEquipe() == null) {
+                log.warn("Classificado sem equipe na fase anterior: {} ({}) - posição {}",
+                        pAntiga.getJogadorClube().getJogador().getNome(),
+                        pAntiga.getJogadorClube().getClube().getNome(),
+                        i + 1);
+            }
+
+            pNova.setEquipe(pAntiga.getEquipe());
 
             if (algoritmo == AlgoritmoGeracaoMataMata.POTES_MANUAIS ||
                     algoritmo == AlgoritmoGeracaoMataMata.SORTEIO_DIRIGIDO) {
