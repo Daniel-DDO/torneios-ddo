@@ -193,4 +193,22 @@ public interface JogadorClubeRepository extends JpaRepository<JogadorClube, Stri
     @Query("SELECT new com.ddo.torneios.dto.JogadorClubeTemporadaDTO(jc.id, jc.temporada.id, jc.statusTemporada) " +
             "FROM JogadorClube jc WHERE jc.id IN :ids")
     List<JogadorClubeTemporadaDTO> buscarTemporadas(@Param("ids") List<String> ids);
+
+    @Query("""
+        select new com.ddo.torneios.dto.ClubeAgregadoDTO(
+            c.id, c.nome, c.sigla, c.imagem,
+            sum(jc.partidasJogadas),
+            sum(jc.vitorias),
+            sum(jc.empates),
+            sum(jc.derrotas),
+            sum(jc.totalGolsMarcados),
+            sum(jc.totalGolsSofridos)
+        )
+        from JogadorClube jc
+        join jc.clube c
+        where jc.jogador.id = :jogadorId
+        group by c.id, c.nome, c.sigla, c.imagem
+        having sum(jc.partidasJogadas) > 0
+        """)
+    List<ClubeAgregadoDTO> buscarDesempenhoPorClube(@Param("jogadorId") String jogadorId);
 }

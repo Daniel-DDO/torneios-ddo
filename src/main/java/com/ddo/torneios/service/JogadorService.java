@@ -10,7 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.cache.annotation.Cacheable;
+import com.ddo.torneios.dto.SimulacaoConfrontoDTO.*;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -73,6 +73,10 @@ public class JogadorService {
 
     @Autowired
     private EstiloGlobalCache estiloGlobalCache;
+
+    private static final int SIM_MAX_GOLS = 8;           // matriz de placares 0..8
+    private static final double SIM_K_SUAVIZACAO = 3.0;  // "jogos fantasma" puxando para a média global
+    private static final double SIM_PPJ_PRIOR = 1.2;     // pontos por jogo esperados de um clube sem histórico
 
     public void cadastrarJogador(JogadorRequest request) {
         if (jogadorRepository.existsJogadorByDiscord(request.getDiscord())) {
@@ -1444,5 +1448,260 @@ public class JogadorService {
 
     private double round2(double v) {
         return Math.round(v * 100.0) / 100.0;
+    }
+
+    @Transactional(readOnly = true)
+    public SimulacaoConfrontoDTO simularConfronto(String idJogador1, String idJogador2) {
+        if (idJogador1.equals(idJogador2)) {
+            throw new RegraNegocioException("Selecione dois jogadores diferentes para simular o confronto.");
+        }
+
+        JogadorComparacaoBaseDTO j1 = jogadorRepository.buscarBaseComparacaoPorId(idJogador1)
+                .orElseThrow(() -> new RuntimeException("Jogador 1 não encontrado (ID: " + idJogador1 + ")"));
+        JogadorComparacaoBaseDTO j2 = jogadorRepository.buscarBaseComparacaoPorId(idJogador2)
+                .orElseThrow(() -> new RuntimeException("Jogador 2 não encontrado (ID: " + idJogador2 + ")"));
+
+        List<ClubeAgregadoDTO> agregados1 = jogadorClubeRepository.buscarDesempenhoPorClube(idJogador1);
+        List<ClubeAgregadoDTO> agregados2 = jogadorClubeRepository.buscarDesempenhoPorClube(idJogador2);
+
+        if (agregados1.isEmpty() || agregados2.isEmpty()) {
+            throw new RegraNegocioException("Ambos os jogadores precisam ter partidas registradas para simular um confronto.");
+        }
+
+        double[] globais = estiloGlobalCache.obterMediasGlobais(); // [0] gols marcados/jogo, [1] sofridos/jogo, [2] estrelas
+
+        List<DesempenhoClubeDTO> ranking1 = montarRankingClubes(agregados1);
+        List<DesempenhoClubeDTO> ranking2 = montarRankingClubes(agregados2);
+
+        List<PartidaHistoricoDTO> confrontos = partidaRepository.buscarConfrontosDiretos(idJogador1, idJogador2);
+        double ajusteJ1 = calcularAjusteConfrontoDireto(confrontos, idJogador1);
+
+        // Cenário 1: melhor clube de cada um (sem os dois usarem o mesmo clube, se houver alternativa)
+        DesempenhoClubeDTO[] ideal = escolherParSemRepeticao(ranking1, ranking2);
+        CenarioDTO cenarioIdeal = simularCenario(idJogador1, idJogador2, ideal[0], ideal[1], globais, ajusteJ1);
+
+        // Cenário 2: clubes que cada um mais usou (só aparece se for diferente do ideal)
+        DesempenhoClubeDTO maisUsado1 = clubeMaisUsado(ranking1);
+        DesempenhoClubeDTO maisUsado2 = clubeMaisUsado(ranking2);
+
+        CenarioDTO cenarioHabitual = null;
+        boolean mesmoPar = maisUsado1.clubeId().equals(ideal[0].clubeId())
+                && maisUsado2.clubeId().equals(ideal[1].clubeId());
+        if (!mesmoPar) {
+            cenarioHabitual = simularCenario(idJogador1, idJogador2, maisUsado1, maisUsado2, globais, ajusteJ1);
+        }
+
+        int menorAmostra = Math.min(ideal[0].jogos(), ideal[1].jogos());
+        String confianca = menorAmostra >= 10 ? "Alta" : menorAmostra >= 5 ? "Média" : "Baixa";
+
+        return new SimulacaoConfrontoDTO(
+                new JogadorSimulacaoDTO(idJogador1, j1.nome(), ranking1.subList(0, Math.min(3, ranking1.size())), maisUsado1),
+                new JogadorSimulacaoDTO(idJogador2, j2.nome(), ranking2.subList(0, Math.min(3, ranking2.size())), maisUsado2),
+                cenarioIdeal,
+                cenarioHabitual,
+                confianca
+        );
+    }
+
+    /** Agrega por clube e ordena do melhor para o pior (nota suavizada, para um clube com 1 jogo não virar "o melhor"). */
+    private List<DesempenhoClubeDTO> montarRankingClubes(List<ClubeAgregadoDTO> agregados) {
+        return agregados.stream()
+                .map(a -> {
+                    int jogos = (int) nz(a.jogos());
+                    int v = (int) nz(a.vitorias());
+                    int e = (int) nz(a.empates());
+                    int d = (int) nz(a.derrotas());
+                    int gp = (int) nz(a.golsPro());
+                    int gc = (int) nz(a.golsContra());
+
+                    double pontos = v * 3.0 + e;
+                    double aproveitamento = jogos > 0 ? (pontos / (jogos * 3.0)) * 100.0 : 0.0;
+
+                    // Pontos/jogo "suavizado": puxa clubes de pouca amostra para a média esperada
+                    double ppjSuavizado = (pontos + SIM_K_SUAVIZACAO * SIM_PPJ_PRIOR) / (jogos + SIM_K_SUAVIZACAO);
+                    double saldoPorJogo = jogos > 0 ? (gp - gc) / (double) jogos : 0.0;
+                    double nota = (ppjSuavizado / 3.0) * 100.0 + saldoPorJogo * 2.0;
+
+                    return new DesempenhoClubeDTO(
+                            a.clubeId(), a.clubeNome(), a.clubeSigla(), a.clubeImagem(),
+                            jogos, v, e, d, gp, gc,
+                            round1(aproveitamento), round1(nota)
+                    );
+                })
+                .sorted(Comparator.comparingDouble(DesempenhoClubeDTO::nota)
+                        .thenComparingInt(DesempenhoClubeDTO::jogos)
+                        .reversed())
+                .toList();
+    }
+
+    private DesempenhoClubeDTO clubeMaisUsado(List<DesempenhoClubeDTO> ranking) {
+        return ranking.stream()
+                .max(Comparator.comparingInt(DesempenhoClubeDTO::jogos)
+                        .thenComparingDouble(DesempenhoClubeDTO::nota))
+                .orElseThrow();
+    }
+
+    /**
+     * Pega o melhor clube de cada jogador. Se os dois caírem no mesmo clube, quem perde menos
+     * (em nota) ao ceder o clube fica com o segundo melhor. Sem alternativa, mantém o espelho.
+     */
+    private DesempenhoClubeDTO[] escolherParSemRepeticao(List<DesempenhoClubeDTO> r1, List<DesempenhoClubeDTO> r2) {
+        DesempenhoClubeDTO a = r1.get(0);
+        DesempenhoClubeDTO b = r2.get(0);
+
+        if (!a.clubeId().equals(b.clubeId())) {
+            return new DesempenhoClubeDTO[]{a, b};
+        }
+
+        boolean j1TemAlternativa = r1.size() > 1;
+        boolean j2TemAlternativa = r2.size() > 1;
+
+        if (!j1TemAlternativa && !j2TemAlternativa) {
+            return new DesempenhoClubeDTO[]{a, b};
+        }
+
+        double perda1 = j1TemAlternativa ? a.nota() - r1.get(1).nota() : Double.MAX_VALUE;
+        double perda2 = j2TemAlternativa ? b.nota() - r2.get(1).nota() : Double.MAX_VALUE;
+
+        return perda1 <= perda2
+                ? new DesempenhoClubeDTO[]{r1.get(1), b}
+                : new DesempenhoClubeDTO[]{a, r2.get(1)};
+    }
+
+    /**
+     * Ajuste de até ±10% nos gols esperados com base no retrospecto direto
+     * (só vale com 3+ jogos válidos). Positivo = favorece o jogador 1.
+     */
+    private double calcularAjusteConfrontoDireto(List<PartidaHistoricoDTO> confrontos, String idJogador1) {
+        int v1 = 0, v2 = 0, total = 0;
+
+        for (PartidaHistoricoDTO p : confrontos) {
+            if (p.golsMandante() == null || p.golsVisitante() == null) continue;
+            if (Boolean.TRUE.equals(p.anulada())) continue;
+
+            boolean mandanteEhJ1 = p.mandante().jogadorId().equals(idJogador1);
+            int golsJ1 = mandanteEhJ1 ? p.golsMandante() : p.golsVisitante();
+            int golsJ2 = mandanteEhJ1 ? p.golsVisitante() : p.golsMandante();
+
+            total++;
+            if (golsJ1 > golsJ2) v1++;
+            else if (golsJ2 > golsJ1) v2++;
+        }
+
+        if (total < 3) return 0.0;
+        return ((v1 - v2) / (double) total) * 0.10;
+    }
+
+    /**
+     * Modelo: gols esperados = ataque do clube A x defesa do clube B / média global (suavizados),
+     * depois distribuição de Poisson independente para cada lado, em campo neutro.
+     */
+    private CenarioDTO simularCenario(String idJ1, String idJ2,
+                                      DesempenhoClubeDTO c1, DesempenhoClubeDTO c2,
+                                      double[] globais, double ajusteJ1) {
+
+        double mediaRef = (globais[0] + globais[1]) / 2.0;
+        if (mediaRef <= 0) mediaRef = 1.5;
+
+        double ataque1 = taxaSuavizada(c1.golsPro(), c1.jogos(), globais[0]);
+        double defesa1 = taxaSuavizada(c1.golsContra(), c1.jogos(), globais[1]);
+        double ataque2 = taxaSuavizada(c2.golsPro(), c2.jogos(), globais[0]);
+        double defesa2 = taxaSuavizada(c2.golsContra(), c2.jogos(), globais[1]);
+
+        double lambda1 = limitar((ataque1 * defesa2 / mediaRef) * (1.0 + ajusteJ1), 0.15, 6.0);
+        double lambda2 = limitar((ataque2 * defesa1 / mediaRef) * (1.0 - ajusteJ1), 0.15, 6.0);
+
+        double[] p1 = distribuicaoPoisson(lambda1, SIM_MAX_GOLS);
+        double[] p2 = distribuicaoPoisson(lambda2, SIM_MAX_GOLS);
+
+        double vitoria1 = 0, empate = 0, vitoria2 = 0, ambosMarcam = 0, mais25 = 0, massa = 0;
+        List<PlacarProvavelDTO> placares = new ArrayList<>();
+
+        for (int i = 0; i <= SIM_MAX_GOLS; i++) {
+            for (int j = 0; j <= SIM_MAX_GOLS; j++) {
+                double p = p1[i] * p2[j];
+                massa += p;
+
+                if (i > j) vitoria1 += p;
+                else if (i < j) vitoria2 += p;
+                else empate += p;
+
+                if (i > 0 && j > 0) ambosMarcam += p;
+                if (i + j >= 3) mais25 += p;
+
+                placares.add(new PlacarProvavelDTO(i, j, p)); // ainda não normalizado
+            }
+        }
+
+        // Normaliza (a matriz é truncada em SIM_MAX_GOLS)
+        vitoria1 /= massa;
+        empate /= massa;
+        vitoria2 /= massa;
+        ambosMarcam /= massa;
+        mais25 /= massa;
+
+        // Placar mais provável DENTRO do resultado mais provável (evita "1x1" quando alguém é claro favorito)
+        final int resultadoMaisProvavel = (vitoria1 >= empate && vitoria1 >= vitoria2) ? 1
+                : (vitoria2 >= empate ? 2 : 0);
+
+        List<PlacarProvavelDTO> ordenados = placares.stream()
+                .sorted(Comparator.comparingDouble(PlacarProvavelDTO::probabilidade).reversed())
+                .toList();
+
+        PlacarProvavelDTO escolhido = ordenados.stream()
+                .filter(pl -> resultadoDoPlacar(pl) == resultadoMaisProvavel)
+                .findFirst()
+                .orElse(ordenados.get(0));
+
+        final double massaFinal = massa;
+        PlacarProvavelDTO placarPrincipal = new PlacarProvavelDTO(
+                escolhido.golsJ1(), escolhido.golsJ2(), pct1(escolhido.probabilidade() / massaFinal));
+
+        List<PlacarProvavelDTO> alternativos = ordenados.stream()
+                .filter(pl -> !(pl.golsJ1() == escolhido.golsJ1() && pl.golsJ2() == escolhido.golsJ2()))
+                .limit(3)
+                .map(pl -> new PlacarProvavelDTO(pl.golsJ1(), pl.golsJ2(), pct1(pl.probabilidade() / massaFinal)))
+                .toList();
+
+        double diferenca = vitoria1 - vitoria2;
+        String favoritoId = Math.abs(diferenca) < 0.05 ? null : (diferenca > 0 ? idJ1 : idJ2);
+
+        return new CenarioDTO(
+                c1, c2,
+                round2(lambda1), round2(lambda2),
+                pct1(vitoria1), pct1(empate), pct1(vitoria2),
+                favoritoId,
+                round1(Math.abs(diferenca) * 100.0),
+                placarPrincipal,
+                alternativos,
+                pct1(ambosMarcam),
+                pct1(mais25)
+        );
+    }
+
+    private int resultadoDoPlacar(PlacarProvavelDTO pl) {
+        return pl.golsJ1() > pl.golsJ2() ? 1 : (pl.golsJ1() < pl.golsJ2() ? 2 : 0);
+    }
+
+    /** Taxa de gols por jogo puxada para a média global quando a amostra é pequena. */
+    private double taxaSuavizada(int gols, int jogos, double mediaGlobal) {
+        return (gols + SIM_K_SUAVIZACAO * mediaGlobal) / (jogos + SIM_K_SUAVIZACAO);
+    }
+
+    private double[] distribuicaoPoisson(double lambda, int max) {
+        double[] p = new double[max + 1];
+        p[0] = Math.exp(-lambda);
+        for (int k = 1; k <= max; k++) {
+            p[k] = p[k - 1] * lambda / k;
+        }
+        return p;
+    }
+
+    private double limitar(double v, double min, double max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private double pct1(double fracao) {
+        return round1(fracao * 100.0);
     }
 }
